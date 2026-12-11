@@ -4,7 +4,7 @@
     python build.py --zip        # + np-viewer-site.zip (Netlify Drop)
 
 Нужен только Python 3.9+, без пакетов. Форматы: FBX, GLB/GLTF, OBJ (+MTL и текстуры), DAE, 3DS, STL, 3MF, PLY, ABC,
-STEP/IGES, IFC, 3DM, USD/USDA/USDC/USDZ.
+STEP/IGES, IFC, 3DM, USD/USDA/USDC/USDZ, SketchUp SKP.
 
 Всё, что страница грузит сама (three.js и загрузчики, фоновый поток разбора model_worker.js, библиотеки
 форматов), лежит рядом с ней в site/vendor/: страница не зависит от CDN. Веб-версия — PWA: манифест,
@@ -28,12 +28,12 @@ OUT = os.path.join(HERE, "site")
 CDN = "https://cdn.jsdelivr.net/npm/three@0.187.0/"
 FILES = {"abc_reader.js": "abc_reader.js", "model_worker.js": "model_worker.js", "fbx_writer.js": "fbx_writer.js",
          "i18n.js": "i18n.js"}
-# библиотеки рядом с three.js: STEP/IGES (occt), IFC (web-ifc), 3DM (rhino3dm) — грузятся только при первом таком файле
-LIBS = ["three", "occt", "web-ifc", "rhino3dm"]
+# библиотеки рядом с three.js: STEP/IGES (occt), IFC (web-ifc), 3DM (rhino3dm), SketchUp (openskp, собирается scripts/build_openskp.py) — грузятся только при первом таком файле
+LIBS = ["three", "occt", "web-ifc", "rhino3dm", "openskp"]
 
 # PWA: манифест, иконки (make_icons.py), офлайн-кэш (sw.js)
 WEB_EXT = [".fbx", ".glb", ".gltf", ".dae", ".3ds", ".abc", ".obj", ".stl", ".3mf", ".ply",
-           ".step", ".stp", ".iges", ".igs", ".ifc", ".3dm", ".usd", ".usda", ".usdc", ".usdz"]
+           ".step", ".stp", ".iges", ".igs", ".ifc", ".3dm", ".usd", ".usda", ".usdc", ".usdz", ".skp"]
 ICONS = ["icon-192.png", "icon-512.png", "icon-maskable-512.png", "icon.svg"]
 PWA_HEAD = ('<link rel="manifest" href="manifest.webmanifest">\n<meta name="theme-color" content="#0E0F11">\n'
             '<link rel="icon" href="icon.svg" type="image/svg+xml">\n<link rel="apple-touch-icon" href="icon-192.png">')

@@ -79,6 +79,10 @@ const EN = {
   'этот формат разбирается в фоновом потоке, а браузер его не запустил': 'this format is parsed in a background worker, but the browser didn’t start it',
   'CAD, переведён в мм': 'CAD, converted to mm', 'IFC, переведён в метры': 'IFC, converted to metres',
   'OpenCascade не прочитал файл': 'OpenCascade couldn’t read the file', 'USD: единицы не указаны, по стандарту — см': 'USD: units not set, cm by standard',
+  'SketchUp, переведён в метры': 'SketchUp, converted to metres', 'в SKP нет геометрии': 'no geometry in SKP',
+  'Определения SketchUp': 'SketchUp definitions', 'Вставки': 'Instances', 'Теги SketchUp': 'SketchUp tags',
+  'Не прочитано объектов': 'Entities not read', 'нечего писать: нет видимых граней': 'nothing to write: no visible faces',
+  'SketchUp 2023: грани, материалы цветом · дюймы, Z вверх': 'SketchUp 2023: faces, flat-color materials · inches, Z up',
   'Элементы IFC': 'IFC elements', 'без цвета': 'no color', 'в 3MF не нашлось сеток': 'no meshes found in 3MF',
   'в 3MF нет файла модели': '3MF has no model file', 'из файла 3MF': 'from 3MF file', 'неожиданная структура архива': 'unexpected archive structure',
   'файл Alembic не дописан (Ogawa не «заморожен»)': 'the Alembic file is incomplete (Ogawa not “frozen”)',
@@ -110,6 +114,9 @@ const EN = {
 // шаблоны: [регулярка, замена]
 const RULES = [
   [/^Экспорт в (\S+)$/, 'Export to $1'],
+  [/^SKP: пропущено вырожденных граней (.+)$/, 'SKP: skipped degenerate faces: $1'],
+  [/^(.+) граней$/, '$1 faces'],
+  [/^Экспорт (\S+)$/, 'Export $1'],
   [/^Раскладка: (\d) окн[оа]$/, (_, n) => `Layout: ${n} viewport${n === '1' ? '' : 's'}`],
   [/^Нужен файл (.+)$/, 'Needs a file: $1'],
   [/^По ссылке нужен файл (.+)$/, 'The link must point to a file: $1'],

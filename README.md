@@ -29,6 +29,7 @@ Most browser viewers cover one family of formats. NP Viewer opens DCC, CAD, BIM,
 | Rhino | 3DM (Rhino layers become layers) |
 | USD | USD, USDA, USDC, USDZ |
 | Cache | ABC (Alembic) |
+| SketchUp | SKP (SketchUp 4 and newer, checked on 2021–2025 files; repeated components stay instanced, tags become groups when there is more than one) |
 
 Units are taken from the file (millimetres for STEP/IGES, metres for IFC, `metersPerUnit` for USD, model units for 3DM and 3MF, `UnitScaleFactor` for FBX), so sizes and measurements are real.
 
@@ -39,7 +40,7 @@ Units are taken from the file (millimetres for STEP/IGES, metres for IFC, `meter
 - **Inspect:** object tree with search, isolate and hide; exploded view; section plane; distance measuring with vertex snapping; statistics
 - **Animation** playback for FBX, glTF and Alembic
 - **Compare two versions** of a model: the second file is overlaid on the first and coloured by deviation (added material warm, removed cool, within tolerance grey), with max / mean deviation and the share within tolerance
-- **Export** what you see to **GLB, FBX** (binary 7.4 with materials and embedded textures), **OBJ** or **STL** (mm, Z up) — a quick converter, all in the browser
+- **Export** what you see to **GLB, FBX** (binary 7.4 with materials and embedded textures), **OBJ**, **STL** (mm, Z up) or **SKP** (SketchUp 2023 format — opens in 2021+, inches, Z up; flat-color materials, repeated copies become components) — a quick converter, all in the browser
 - **Open from a link:** `…/np-viewer/?url=<direct link to a model>` — the browser downloads the file straight from where it is hosted (GitHub and Dropbox links are converted to direct ones; glTF `.bin`/textures and OBJ `.mtl` next to it are fetched too). Handy for sharing a model with a colleague without uploading it anywhere new
 - **Snapshots** to PNG, including transparent background
 - **Offline** and **installable** (PWA); after install it appears in “Open with” for supported files
@@ -83,7 +84,7 @@ Pushing to `main` builds and publishes the site to GitHub Pages (`.github/workfl
 ## Limitations
 
 - Point-cache animation in USD shows the first frame only; HDR environments from 3DM are not loaded.
-- FBX export writes static meshes (hierarchy, normals, UVs, vertex colours, materials, diffuse textures) — no animation or skinning yet. OBJ export is geometry only.
+- FBX export writes static meshes (hierarchy, normals, UVs, vertex colours, materials, diffuse textures) — no animation or skinning yet. OBJ export is geometry only. SKP export writes every triangle as its own face with soft edges and flat-color materials — no textures yet; SKP reading uses [OpenSKP](https://www.npmjs.com/package/openskp) (MIT).
 - glTF files that use the retired `KHR_materials_pbrSpecularGlossiness` extension open without textures.
 - Tested in Chrome and Edge. Firefox 114+ and Safari 15+ should work; “Recent files” needs Chrome or Edge.
 
@@ -99,7 +100,7 @@ Own code — [MIT](LICENSE). Bundled libraries keep their own licenses — see [
 
 🌐 **[Открыть NP Viewer](https://TTCompanyVision.github.io/np-viewer/)** · ▶ **[Демо-модель](https://TTCompanyVision.github.io/np-viewer/?url=https://raw.githubusercontent.com/TTCompanyVision/np-viewer/main/examples/gearbox.glb)**
 
-**Форматы:** FBX, glTF/GLB, OBJ (+MTL и текстуры), DAE, 3DS, PLY, STL, 3MF, STEP/STP, IGES/IGS, IFC, 3DM, USD/USDA/USDC/USDZ, ABC (Alembic). Единицы берутся из файла, поэтому габарит и замеры — настоящие.
+**Форматы:** FBX, glTF/GLB, OBJ (+MTL и текстуры), DAE, 3DS, PLY, STL, 3MF, STEP/STP, IGES/IGS, IFC, 3DM, USD/USDA/USDC/USDZ, ABC (Alembic), SKP (SketchUp; экспорт видимого в SKP формата 2023). Единицы берутся из файла, поэтому габарит и замеры — настоящие.
 
 **Возможности:**
 - режимы отображения (материалы, глина, matcap, нормали, UV-шахматка, цвет по слотам, рентген, каркас), освещение студия/улица/ровный;

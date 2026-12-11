@@ -510,7 +510,7 @@
   <div id="pfoot"><span><kbd>↑</kbd><kbd>↓</kbd> выбор</span><span><kbd>Enter</kbd> выполнить</span><span><kbd>Esc</kbd> закрыть</span></div></div>
 <div id="help" class="glass"></div>
 <div id="dropzone"><span>Отпусти, чтобы открыть</span></div>
-<input id="file" type="file" accept=".fbx,.glb,.gltf,.bin,.abc,.obj,.mtl,.dae,.3ds,.stl,.3mf,.ply,image/*,.tga" multiple hidden>
+<input id="file" type="file" accept=".fbx,.glb,.gltf,.bin,.abc,.obj,.mtl,.dae,.3ds,.stl,.3mf,.ply,.skp,image/*,.tga" multiple hidden>
 
 <!-- исправления FBXLoader (three 0.187): пары [что найти, на что заменить]; пустые кривые вращения 0.187 чинит сам -->
 <script type="application/json" id="fbx-patch">[
@@ -1169,11 +1169,11 @@ let modelInfo = { tris: 0, objs: 0, name: '', loadSec: 0 };
 const blobUrls = [];
 const clock = new THREE.Clock();
 // какой файл главный, если бросили несколько (папку целиком)
-const WEB_EXT = ['.fbx', '.glb', '.gltf', '.dae', '.3ds', '.abc', '.obj', '.stl', '.3mf', '.ply', '.step', '.stp', '.iges', '.igs', '.ifc', '.3dm', '.usdz', '.usd', '.usdc', '.usda'];
+const WEB_EXT = ['.fbx', '.glb', '.gltf', '.dae', '.3ds', '.abc', '.obj', '.stl', '.3mf', '.ply', '.step', '.stp', '.iges', '.igs', '.ifc', '.3dm', '.usdz', '.usd', '.usdc', '.usda', '.skp'];
 const HOST_EXT = (host?.openFile && host.extraExt) || [];
 const EXT_ORDER = [...WEB_EXT, ...HOST_EXT];
 if (HOST_EXT.length) document.getElementById('file').accept += ',' + HOST_EXT.join(',');
-const EXTRA_EXT = ['.stl', '.ply', '.3ds', '.dae', '.3mf', '.step', '.stp', '.iges', '.igs', '.ifc', '.3dm', '.usd', '.usda', '.usdc', '.usdz'];
+const EXTRA_EXT = ['.stl', '.ply', '.3ds', '.dae', '.3mf', '.step', '.stp', '.iges', '.igs', '.ifc', '.3dm', '.usd', '.usda', '.usdc', '.usdz', '.skp'];
 const extOf = name => { const m = /\.[^.\\/]+$/.exec(name); return m ? m[0].toLowerCase() : ''; };
 
 // Alembic-читатель — отдельный модуль; со страницы, открытой как file://, он не грузится (CORS)
@@ -2113,6 +2113,7 @@ function disposeModel() {
 function adoptModel(obj, name, fileSize, t0, extra = {}) {
   if (adoptHook) { const h = adoptHook; adoptHook = null; return h(obj, name, extra); }   // вторая версия для сравнения
   disposeModel();
+  blobUrls.push(...unpackBlobs.splice(0));
   // пустые сетки (геометрия без вершин — бывает в DAE с пустыми <polygons>) не нужны никому из инструментов
   const empty = [];
   obj.traverse(o => { if ((o.isMesh || o.isLine || o.isPoints) && !(o.geometry && o.geometry.attributes.position && o.geometry.attributes.position.count)) empty.push(o); });
@@ -2390,7 +2391,7 @@ async function loadAlembic(makeSource, name, fileSize) {
 // ---------------------------------------------------------------- разбор в фоновом потоке (model_worker.js)
 // Тяжёлый разбор идёт в потоке, окно остаётся живым. Поток возвращает дерево, геометрию (без копирования),
 // материалы, анимации и источники текстур; здесь сцена собирается заново, текстуры грузятся как обычно.
-const WORKER_EXT = ['.fbx', '.glb', '.gltf', '.obj', '.stl', '.ply', '.3ds', '.3mf', '.step', '.stp', '.iges', '.igs', '.ifc', '.usd', '.usda', '.usdc', '.usdz'];
+const WORKER_EXT = ['.fbx', '.glb', '.gltf', '.obj', '.stl', '.ply', '.3ds', '.3mf', '.step', '.stp', '.iges', '.igs', '.ifc', '.usd', '.usda', '.usdc', '.usdz', '.skp'];
 let modelWorker = null, workerSeq = 0, workerBroken = fileMode || new URLSearchParams(location.search).has('noworker');   // ?noworker — разбор в окне, для сравнения
 const workerJobs = new Map();
 let parsedIn = '';            // где разобран последний файл: «фон» или «окно» — для проверок
@@ -2427,6 +2428,7 @@ async function parseOffThread(ext, buffer, name, textures, reread) {
   console.warn('фоновый разбор не удался, разбираю в окне:', m.error);
   return { buffer: m.buffer || (reread ? await reread() : new ArrayBuffer(0)) };
 }
+const unpackBlobs = [];      // адреса встроенных картинок новой сцены: disposeModel в adoptModel не должен отозвать их до загрузки
 function unpackScene(pk, manager) {
   const texLoader = new THREE.TextureLoader(manager);
   // текстуры: один источник — одна загрузка, текстуры с разными настройками его делят
@@ -2439,7 +2441,7 @@ function unpackScene(pk, manager) {
     else if (src && src.data) entry = { base: new THREE.DataTexture(src.data, src.width, src.height), ready: true };
     else if (src) {
       let url = src.url;
-      if (src.bytes) { url = URL.createObjectURL(new Blob([src.bytes])); blobUrls.push(url); }
+      if (src.bytes) { url = URL.createObjectURL(new Blob([src.bytes])); unpackBlobs.push(url); }     // отзываются вместе с моделью; adoptModel сперва чистит старую
       const tga = src.kind === 'tga' || /\.tga(\?|$)/i.test(src.url || '');
       const loader = tga ? manager.getHandler('.tga') : (src.bytes ? null : manager.getHandler(url)) || texLoader;
       entry = { users: [], ready: false };
@@ -2809,6 +2811,7 @@ const EXPORTS = [
   ['fbx', 'FBX', 'двоичный 7.4: материалы, текстуры, без анимации'],
   ['obj', 'OBJ', 'только геометрия · м'],
   ['stl', 'STL', 'для печати · мм, Z вверх'],
+  ['skp', 'SKP', 'SketchUp 2023: грани, материалы цветом · дюймы, Z вверх'],
 ];
 const exportItems = () => [{ cap: 'Экспорт видимого' },
   ...EXPORTS.map(([k, n, sub]) => ({ n, sub, icon: 'save', run: () => exportModel(k) }))];
@@ -2892,10 +2895,113 @@ async function exportBlob(kind) {
         const { OBJExporter } = await import('three/addons/exporters/OBJExporter.js');
         return new OBJExporter().parse(proxyRoot(new THREE.Matrix4().makeScale(mpu, mpu, mpu)));
       }
+      if (kind === 'skp') return await skpExport(mpu);
       const { writeFBX } = await import('./fbx_writer.js');
       return await writeFBX(await fbxScene());
   });
   return { blob: new Blob([out], { type: 'application/octet-stream' }), name: `${base}.${kind}` };
+}
+
+// SKP (формат SketchUp 2023, шаблон blank_v23.skp): видимые сетки → грани. Метры, Y вверх → дюймы, Z вверх: (x, y, z) → (x, −z, y) · 39.37.
+// Материал = цвет + прозрачность (текстуры пока не пишутся). Копии InstancedMesh — компонент и вставки.
+// Каждый треугольник — своя грань (обе стороны одним цветом) с мягкими и сглаженными рёбрами; вырожденные (нулевая площадь) пропускаются.
+const SKP_INCH = 39.37007874;
+// ?debug — доступ к модели из консоли (проверки числами)
+if (new URLSearchParams(location.search).has('debug')) Object.defineProperty(window, '__np', { get: () => ({ THREE, model, holder, modelInfo, skpStats, exportBlob }) });
+let skpLib = null, skpTpl = null;
+const skpStats = { faces: 0, degenerate: 0, failed: 0, materials: 0, defs: 0, instances: 0, sec: 0, version: '' };   // последний экспорт — для проверок
+// Пустой шаблон из SketchUp 2023 ({23.0.397}): без него createVff() пишет версию {25.0.571},
+// и SketchUp 2021–2024 при открытии предупреждает «файл из более новой версии». Версию файла задаёт шаблон.
+async function skpTemplate() {
+  if (skpTpl === null) {
+    try {
+      const r = await fetch(new URL('../openskp/blank_v23.skp', CDN).href);
+      skpTpl = r.ok ? new Uint8Array(await r.arrayBuffer()) : false;
+    } catch { skpTpl = false; }
+  }
+  return skpTpl || undefined;          // нет шаблона — пустой документ библиотеки (версия 25, с предупреждением)
+}
+async function skpExport(mpu) {
+  skpLib = skpLib || await import(new URL('../openskp/openskp.mjs', CDN).href);
+  const t0 = performance.now();
+  const S = new THREE.Matrix4().makeScale(mpu * SKP_INCH, mpu * SKP_INCH, mpu * SKP_INCH).multiply(new THREE.Matrix4().makeRotationX(Math.PI / 2));
+  const tpl = await skpTemplate();
+  const b = tpl ? skpLib.createVff(tpl) : skpLib.createVff();
+  skpStats.version = tpl ? '23' : '25';
+  const meshes = exportMeshes();
+  // материалы: один материал three.js = один материал SketchUp (имена уникальны)
+  const matIds = new Map(), used = new Set();
+  const matOf = m => {
+    if (matIds.has(m)) return matIds.get(m);
+    const base = (m.name || 'material').replace(/[\\/:*?"<>|\[\]]+/g, '_').slice(0, 60) || 'material';
+    let nm = base, n = 1;
+    while (used.has(nm.toLowerCase())) nm = `${base}_${++n}`;
+    used.add(nm.toLowerCase());
+    const c = (m.color || new THREE.Color(0.8, 0.8, 0.8)).clone().convertLinearToSRGB();
+    const id = b.addMaterial(nm, [Math.round(c.r * 255), Math.round(c.g * 255), Math.round(c.b * 255), 255],
+      { opacity: m.transparent ? Math.min(1, Math.max(0.01, m.opacity)) : 1 });
+    matIds.set(m, id);
+    return id;
+  };
+  for (const o of meshes) for (const m of [].concat(o.material)) matOf(m);
+  const st = Object.assign(skpStats, { faces: 0, degenerate: 0, failed: 0, materials: matIds.size, defs: 0, instances: 0, sec: 0 });
+  const pa = new THREE.Vector3(), pb = new THREE.Vector3(), pc = new THREE.Vector3(), e1 = new THREE.Vector3(), e2 = new THREE.Vector3();
+  // треугольники сетки (после матрицы M, в системе SketchUp) → грани builder-а `target`; генератор — чтобы корень мог отдавать управление окну
+  function* faceGen(o, M, target) {
+    const g = o.geometry, pos = g.attributes.position, idx = g.index ? g.index.array : null;
+    const ids = [].concat(o.material).map(matOf);
+    const total = Math.floor((idx ? idx.length : pos.count) / 3);
+    const groups = g.groups.length ? g.groups : [{ start: 0, count: total * 3, materialIndex: 0 }];
+    const e = M.elements;
+    const at = (v, vi) => {
+      const x = pos.getX(vi), y = pos.getY(vi), z = pos.getZ(vi);
+      v.set(e[0] * x + e[4] * y + e[8] * z + e[12], e[1] * x + e[5] * y + e[9] * z + e[13], e[2] * x + e[6] * y + e[10] * z + e[14]);
+    };
+    for (const gr of groups) {
+      const mid = ids[gr.materialIndex] ?? ids[0], end = Math.min(gr.start + gr.count, total * 3);
+      for (let c = gr.start; c + 2 < end; c += 3) {
+        at(pa, idx ? idx[c] : c); at(pb, idx ? idx[c + 1] : c + 1); at(pc, idx ? idx[c + 2] : c + 2);
+        e1.subVectors(pb, pa); e2.subVectors(pc, pa);
+        if (e1.cross(e2).lengthSq() < 1e-12) { st.degenerate++; continue; }      // нулевая площадь: SketchUp такую грань не строит
+        try { target.addFace([pa.toArray(), pb.toArray(), pc.toArray()], { material: mid, backMaterial: mid, softEdges: true, smoothEdges: true }); st.faces++; }
+        catch (err) { st.failed++; }
+        yield;
+      }
+    }
+  }
+  // 1) определения для копий: геометрия определения = S × локальные координаты, вставка = S·M·копия·S⁻¹
+  const inv = S.clone().invert(), placed = [];
+  for (const o of meshes) {
+    if (!o.isInstancedMesh || o.count < 1) continue;
+    const def = b.addComponentDefinition(o.name || 'component', d => { for (const _ of faceGen(o, S, d)); });
+    st.defs++; placed.push({ o, def });
+  }
+  // 2) грани корня — обычные сетки
+  let last = performance.now();
+  for (const o of meshes) {
+    if (o.isInstancedMesh) continue;
+    const M = S.clone().multiply(o.matrixWorld);
+    for (const _ of faceGen(o, M, b)) {
+      if (performance.now() - last > 250) { last = performance.now(); setStatus(`Экспорт <b>SKP</b> · ${fmt(st.faces)} граней`); await yieldUI(); }
+    }
+  }
+  // 3) вставки копий
+  const im = new THREE.Matrix4(), T = new THREE.Matrix4();
+  for (const { o, def } of placed) {
+    const world = S.clone().multiply(o.matrixWorld);
+    for (let i = 0; i < o.count; i++) {
+      o.getMatrixAt(i, im);
+      T.copy(world).multiply(im).multiply(inv);                // inv: геометрия определения уже в S
+      const e = T.elements;
+      b.addInstance(def, { translation: [e[12], e[13], e[14]], matrix3x3: [e[0], e[4], e[8], e[1], e[5], e[9], e[2], e[6], e[10]] });
+      st.instances++;
+    }
+  }
+  if (!st.faces && !st.instances) throw new Error('нечего писать: нет видимых граней');
+  const bytes = b.toBytes();
+  st.sec = (performance.now() - t0) / 1000;
+  if (st.degenerate || st.failed) toast(`SKP: пропущено вырожденных граней ${fmt(st.degenerate + st.failed)}`, { ms: 5000 });
+  return bytes;
 }
 
 async function saveFile(blob, name) {

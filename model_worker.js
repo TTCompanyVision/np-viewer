@@ -6,7 +6,7 @@
 // записывается, откуда их грузить, а встроенные в файл — передаются байтами. Окно собирает сцену
 // заново (unpackScene в index.html). Не вышло — буфер возвращается, и окно разбирает файл само.
 //
-// Поддержаны: FBX, GLB/GLTF, OBJ (материалы MTL окно накладывает само), STL, PLY, 3DS.
+// Поддержаны: FBX, GLB/GLTF, OBJ (материалы MTL окно накладывает само), STL, PLY, 3DS, STEP/IGES, IFC, USD, SketchUp (SKP).
 // DAE и 3MF разбираются в окне: их загрузчикам нужен DOMParser, которого в потоке нет.
 
 // адрес three.js присылает окно (в веб-сборке папка с отпечатком версии — старый кэш не мешает)
@@ -148,6 +148,10 @@ async function parse(ext, buffer, name, files, texBase) {
     const r = await parseIfc(buffer, name);
     obj = r.root;
     extra = { units: { mpu: 1, how: 'IFC, переведён в метры' }, zup: false, rows: [['Элементы IFC', r.elements.toLocaleString('ru-RU')]] };
+  } else if (ext === '.skp') {                     // SketchUp: OpenSKP отдаёт метры и Y вверх
+    const r = await parseSkp(buffer, name);
+    obj = r.root;
+    extra = { units: { mpu: 1, how: 'SketchUp, переведён в метры' }, zup: false, rows: r.rows };
   } else throw new Error('формат не для фонового разбора: ' + ext);
   deindex(obj);                              // каркас рисуется по gl_VertexID % 3
   obj.traverse(o => { if (o.isMesh && !o.geometry.attributes.normal) o.geometry.computeVertexNormals(); });
@@ -280,6 +284,135 @@ async function parseIfc(buffer, name) {
     root.add(mesh);
   }
   return { root, elements };
+}
+
+
+// ------------------------------------------------------------------ SketchUp .skp — OpenSKP (MIT)
+// buildInstancedScene отдаёт определения компонентов один раз и дерево их вставок: повторы становятся InstancedMesh
+// (одна сетка на определение, группы по материалам), плоские по дереву — слоями (тегами), если их больше одного.
+// Свободные рёбра (curveSets) — одним LineSegments на тег. Единицы: метры, Y вверх — как у GLB.
+let skpP = null;
+function skpLib() {
+  return skpP || (skpP = import(new URL('../openskp/openskp.mjs', BASE).href));
+}
+async function parseSkp(buffer, name) {
+  const skp = await skpLib();
+  const sc = skp.buildInstancedScene(new Uint8Array(buffer));
+  const base = name.replace(/\.[^.]+$/, '');
+  // текстуры: байты картинок уходят в окно как есть (в потоке нет document)
+  const texs = sc.textures.map((t, i) => {
+    const tex = new THREE.Texture({ __src: 'skp:' + i + ':' + (t.filename || ''), __kind: '', __bytes: t.data.slice().buffer, width: 1, height: 1 });
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.flipY = false; tex.colorSpace = THREE.SRGBColorSpace; tex.name = (t.filename || '').split(/[\\/]/).pop();
+    return tex;
+  });
+  const mats = sc.gltfMaterials.map((gm, i) => {
+    const pbr = gm.pbrMetallicRoughness || {}, f = pbr.baseColorFactor || [0.8, 0.8, 0.8, 1];
+    const m = new THREE.MeshStandardMaterial({ name: gm.name || 'материал ' + i, roughness: pbr.roughnessFactor ?? 0.8, metalness: pbr.metallicFactor ?? 0 });
+    m.color.setRGB(f[0], f[1], f[2], THREE.LinearSRGBColorSpace);
+    const ti = pbr.baseColorTexture && pbr.baseColorTexture.index;
+    if (ti != null && texs[ti]) m.map = texs[ti];
+    m.side = gm.doubleSided ? THREE.DoubleSide : THREE.FrontSide;
+    if (gm.alphaMode === 'BLEND' || (f[3] < 0.999 && gm.alphaMode !== 'MASK')) { m.transparent = true; m.opacity = f[3]; m.depthWrite = false; }
+    else if (gm.alphaMode === 'MASK') { m.alphaTest = gm.alphaCutoff ?? 0.5; }
+    return m;
+  });
+  // ресурсы: одна геометрия на определение, группы — по примитивам (материалам)
+  const resById = new Map();
+  for (const r of sc.meshResources) {
+    // обратные копии граней без покраски (unpaintedBack) не берём: у остальных материалов обе стороны и так рисуются
+    const prims = r.primitives.filter(p => !p.unpaintedBack);
+    let nv = 0, ni = 0;
+    for (const p of prims) { nv += p.positions.length / 3; ni += p.indices.length; }
+    if (!ni) continue;
+    const pos = new Float32Array(nv * 3), nor = new Float32Array(nv * 3), uv = new Float32Array(nv * 2), idx = new Uint32Array(ni);
+    const g = new THREE.BufferGeometry(), list = [];
+    let vo = 0, io = 0;
+    for (const p of prims) {
+      const n = p.positions.length / 3;
+      pos.set(p.positions, vo * 3); nor.set(p.normals, vo * 3); if (p.uvs && p.uvs.length === n * 2) uv.set(p.uvs, vo * 2);
+      for (let k = 0; k < p.indices.length; k++) idx[io + k] = p.indices[k] + vo;
+      const mm = mats[p.materialIndex] || mats[0];
+      let gi = list.indexOf(mm); if (gi < 0) { gi = list.length; list.push(mm); }
+      g.addGroup(io, p.indices.length, gi);
+      vo += n; io += p.indices.length;
+    }
+    g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+    g.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); g.setIndex(new THREE.BufferAttribute(idx, 1));
+    g.name = r.definitionName || r.id;
+    resById.set(r.id, { g, mat: list.length > 1 ? list : list[0], name: r.definitionName || r.id });
+  }
+  // обход дерева: мировая матрица каждой вставки (родитель × свой), скрытые вставки не рисуем
+  const placements = new Map(), curvePl = [], tags = new Set();
+  const hiddenTag = sc.layerHidden || {};
+  let instances = 0;
+  const M = new THREE.Matrix4();
+  (function walk(nd, parentM, hidden) {
+    const w = new THREE.Matrix4().multiplyMatrices(parentM, M.fromArray(nd.matrix));
+    const hid = hidden || !!nd.hidden;
+    if (!hid) {
+      if (nd.meshResourceId && resById.has(nd.meshResourceId)) {
+        const key = nd.meshResourceId + '|' + nd.layer;
+        let e = placements.get(key); if (!e) placements.set(key, e = { id: nd.meshResourceId, layer: nd.layer, mats: [] });
+        e.mats.push(w); tags.add(nd.layer); instances++;
+      }
+      if (nd.curveResourceId) { curvePl.push({ id: nd.curveResourceId, layer: nd.layer, m: w }); tags.add(nd.layer); }
+    }
+    for (const c of nd.children) walk(c, w, hid);
+  })(sc.sceneHierarchy, new THREE.Matrix4(), false);
+  const root = new THREE.Group(); root.name = base;
+  const multi = tags.size > 1;
+  const groups = new Map();
+  const groupOf = layer => {
+    if (!multi) return root;
+    if (!groups.has(layer)) {
+      const gr = new THREE.Group(); gr.name = layer || 'Untagged'; gr.visible = !hiddenTag[layer]; root.add(gr); groups.set(layer, gr);
+    }
+    return groups.get(layer);
+  };
+  let meshes = 0, copies = 0;
+  for (const e of placements.values()) {
+    const r = resById.get(e.id), parent = groupOf(e.layer);
+    if (e.mats.length === 1) {
+      const o = new THREE.Mesh(r.g, r.mat); o.name = r.name; o.matrixAutoUpdate = false; o.matrix.copy(e.mats[0]);
+      parent.add(o);
+    } else {
+      const o = new THREE.InstancedMesh(r.g, r.mat, e.mats.length); o.name = r.name;
+      e.mats.forEach((m, i) => o.setMatrixAt(i, m));
+      parent.add(o); copies += e.mats.length;
+    }
+    meshes++;
+  }
+  // свободные рёбра: один LineSegments на тег, точки сразу в мировых координатах
+  const curveRes = new Map((sc.curveResources || []).map(c => [c.id, c]));
+  const byTag = new Map();
+  const v = new THREE.Vector3();
+  let segs = 0;
+  for (const cp of curvePl) {
+    const cr = curveRes.get(cp.id);
+    if (!cr) continue;
+    let arr = byTag.get(cp.layer); if (!arr) byTag.set(cp.layer, arr = []);
+    for (const c of cr.curves) {
+      const pts = c.pointsM, n = pts.length;
+      const last = c.closed ? n : n - 1;
+      for (let i = 0; i < last; i++) {
+        const a = pts[i], b = pts[(i + 1) % n];
+        v.set(a[0], a[1], a[2]).applyMatrix4(cp.m); arr.push(v.x, v.y, v.z);
+        v.set(b[0], b[1], b[2]).applyMatrix4(cp.m); arr.push(v.x, v.y, v.z);
+      }
+    }
+  }
+  const lineMat = new THREE.LineBasicMaterial({ name: 'рёбра', color: 0x8a8f98 });
+  for (const [layer, arr] of byTag) {
+    if (!arr.length) continue;
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(arr), 3));
+    const l = new THREE.LineSegments(g, lineMat); l.name = 'рёбра'; groupOf(layer).add(l);
+    segs += arr.length / 6;
+  }
+  const rows = [['Определения SketchUp', sc.meshResources.length.toLocaleString('ru-RU')], ['Вставки', instances.toLocaleString('ru-RU')]];
+  if (multi) rows.push(['Теги SketchUp', tags.size.toLocaleString('ru-RU')]);
+  if (sc.unreadRootEntities) rows.push(['Не прочитано объектов', String(sc.unreadRootEntities)]);
+  if (!meshes && !segs) throw new Error('в SKP нет геометрии');
+  return { root, rows };
 }
 
 
@@ -450,7 +583,7 @@ function pack(root, animations) {
     if (o.geometry) rec.geo = geoId(o.geometry);
     if (o.material) rec.mat = Array.isArray(o.material) ? o.material.map(matId) : matId(o.material);
     if (o.morphTargetInfluences) { rec.morphInf = [...o.morphTargetInfluences]; rec.morphDict = { ...o.morphTargetDictionary }; }
-    if (o.isInstancedMesh) { rec.count = o.count; rec.instance = attr(o.instanceMatrix); }
+    if (o.isInstancedMesh) { rec.type = 'InstancedMesh'; rec.count = o.count; rec.instance = attr(o.instanceMatrix); }   // у InstancedMesh в three type = 'Mesh'
     if (o.isSkinnedMesh && o.skeleton) {
       rec.skin = { bones: o.skeleton.bones.map(b => index.has(b) ? index.get(b) : -1),
                    inv: o.skeleton.boneInverses.map(m => m.toArray()), bindMatrix: o.bindMatrix.toArray(), bindMode: o.bindMode };
